@@ -14,11 +14,11 @@ For example, `libs/web/src/app.module.ts` and `libs/api/src/app.module.ts` both 
 
 Scope and remaining boundaries:
 
-- Detection uses saved files in the current VS Code workspace, including multi-root workspaces. It does not parse unsaved editors or import aliases/re-export dependency graphs.
+- Detection uses saved files in the current VS Code workspace, including multi-root workspaces and repositories/worktrees discovered by the built-in Git extension. External Git roots are watched without adding them as workspace folders. It does not parse unsaved editors or import aliases/re-export dependency graphs.
 - Projects discovered only through executable Nx plugins, without supported project metadata, are not inferred by running Nx.
-- `node_modules`, `.git`, `.nx`, `dist`, `build`, `coverage` and `out` are excluded. Workspaces exceeding 100,000 source/config files use upstream detection instead, with a console message. Excluded and unopened files cannot participate in collision detection.
+- `node_modules`, `.git`, `.nx`, `dist`, `build`, `coverage` and `out` are excluded. Workspaces exceeding 200,000 source/config files use upstream detection instead, with a console message. Excluded and unopened files cannot participate in collision detection.
 - The browser version retains upstream's static icon theme. Nx detection runs in the desktop extension host and reads source files through the VS Code filesystem API.
-- Upstream writes one shared theme file per extension installation. Independently opened VS Code windows can still overwrite that shared theme. This change supports mixed projects in one workspace; it does not provide isolated themes per window.
+- Upstream writes one shared theme file per extension installation. Live desktop windows contribute compact, private temporary snapshots. A filesystem lock covers collection, generation and atomic replacement, so a later window preserves the other windows' file associations. Closing a window removes its contribution; a surviving window prunes a crashed host on its next update. This coordinates shared filename associations; global presets and custom settings still cannot be isolated per window.
 - The fork is independently published as `EthanSK.vscode-icons-plus-plus` with the **VS Code Icons++** theme. It retains `vsicons.*` configuration compatibility and uses its own command namespace. Install the fork before removing the original extension so existing settings are preserved.
 
 ## Verification
@@ -38,4 +38,4 @@ The native regression uses a disposable workspace/profile, the real production b
 NX_ICONS_VSCODE_EXECUTABLE="/Applications/Visual Studio Code.app/Contents/MacOS/Code" npm run test:nx:native
 ```
 
-It checks simultaneous Angular/Nest icons, neutral collisions, create/move/delete updates, a project changing framework, and disabling/re-enabling detection. It prints the temporary evidence directory and `NX_ICONS_NATIVE_VERIFIED` only after those checks pass. The test process closes only its own VS Code instance.
+It checks simultaneous Angular/Nest icons, neutral collisions, create/move/delete updates, a project changing framework, disabling/re-enabling detection, a staged component in a linked Git worktree outside the workspace, and coordinated updates from two separate VS Code profiles. It prints the temporary evidence directory and `NX_ICONS_NATIVE_VERIFIED` only after those checks pass. The test process closes only its own VS Code instance.

@@ -67,7 +67,7 @@ export class ExtensionManager implements models.IExtensionManager {
     await this.settingsManager.moveStateFromLegacyPlace();
 
     this.registerCommands(this.manifest.contributes.commands);
-    await this.manageIntroMessage();
+    void this.manageIntroMessage(); // An informational notification must not hold up icon generation or file watching. Found by Claude Opus 5.5; fixed by GPT-6.1 Sol.
     await this.manageCustomizations();
 
     if (this.nxProjectIconsEnabled) {
@@ -576,17 +576,15 @@ export class ExtensionManager implements models.IExtensionManager {
       default: associations.folderDefault,
       supported: associations.folders,
     };
-    const iconsManifest = await this.iconsGenerator.generateIconsManifest(
+    return this.iconsGenerator.updateIconsManifest(
       customFiles,
       customFolders,
       projectDetectionResults,
     );
-    return this.iconsGenerator.persist(iconsManifest);
   }
 
   private async restoreManifest(): Promise<void> {
-    const iconsManifest = await this.iconsGenerator.generateIconsManifest();
-    return this.iconsGenerator.persist(iconsManifest);
+    return this.iconsGenerator.updateIconsManifest();
   }
 
   private resetProjectDetectionDefaults(): Promise<void> {

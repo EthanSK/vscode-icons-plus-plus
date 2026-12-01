@@ -114,11 +114,9 @@ export function analyzeNx(files: INxFile[]): INxAnalysis {
     projects.set(root, signals);
   };
   for (const file of files) {
-    if (!nxRoots.some(root => inside(file.path, root))) {
-      continue;
-    }
     const name = posix.basename(file.path);
-    if (name === 'project.json') {
+    const inNxWorkspace = nxRoots.some(root => inside(file.path, root)); // Ordinary Angular/Nest projects still need boundaries when another workspace folder enables Nx mode. Found by Claude Opus 5.5; fixed by GPT-6.1 Sol.
+    if (name === 'project.json' && inNxWorkspace) {
       // An invalid project.json still establishes a boundary: never inherit
       // an outer project's framework through an unreadable nested project.
       register(posix.dirname(file.path), parse(file.content));
@@ -126,7 +124,8 @@ export function analyzeNx(files: INxFile[]): INxAnalysis {
     if (name === 'package.json') {
       const config = parse(file.content);
       if (
-        Object.hasOwn(config, 'nx') &&
+        (Object.hasOwn(config, 'nx') ||
+          (!inNxWorkspace && configFrameworks(config).size > 0)) &&
         !nxRoots.includes(posix.dirname(file.path))
       ) {
         register(posix.dirname(file.path), config);
@@ -198,6 +197,11 @@ export interface IScopedIcon {
   extension: string;
 }
 
+/** Returns the parent/name identity supported by VS Code file icon themes. — GPT-6.1 Sol */
+export function scopedIconKey(path: string): string {
+  return `${posix.basename(posix.dirname(path)).toLowerCase()}/${posix.basename(path).toLowerCase()}`;
+}
+
 /** Include non-Nx and unclassified files when resolving collisions. */
 export function scopedIcons(
   analysis: INxAnalysis,
@@ -214,7 +218,7 @@ export function scopedIcons(
     if (!extension) {
       continue;
     }
-    const key = `${posix.basename(posix.dirname(file.path)).toLowerCase()}/${name}`;
+    const key = scopedIconKey(file.path);
     const group = groups.get(key) || {
       frameworks: new Set<Framework | undefined>(),
       extension,

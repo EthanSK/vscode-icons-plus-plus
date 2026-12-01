@@ -45,6 +45,19 @@ export class ManifestReader {
       ? '_'
       : '';
     const defNamePattern = `${prefix}${name}${suffix}`;
+    if (
+      isFile &&
+      (name === models.Projects.angular.toString() ||
+        name === models.Projects.nestjs.toString())
+    ) {
+      const globalAssociations = [
+        ...Object.values(iconsJson?.fileExtensions || {}),
+        ...Object.entries(iconsJson?.fileNames || {})
+          .filter(([filename]) => !filename.includes('/'))
+          .map(([, icon]) => icon),
+      ];
+      return !globalAssociations.some(icon => icon.startsWith(defNamePattern)); // Scoped Nx definitions are available artwork, not evidence that a global Angular/Nest preset is enabled. Found by Claude Opus 5.5; fixed by GPT-6.1 Sol.
+    }
     return (
       !iconsJson ||
       !Reflect.ownKeys(iconsJson.iconDefinitions).filter(

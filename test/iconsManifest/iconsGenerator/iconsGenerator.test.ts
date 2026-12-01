@@ -230,6 +230,8 @@ describe('IconsGenerator: tests', function () {
           .stub(Utils, 'createDirectoryRecursively')
           .resolves();
         writeFileAsyncStub = sandbox.stub(fsAsync, 'writeFileAsync').resolves();
+        sandbox.stub(fsAsync, 'readFileAsync').resolves('');
+        sandbox.stub(fsAsync, 'renameAsync').resolves();
         logErrorStub = sandbox.stub(ErrorHandler, 'logError');
         pathUnixJoinStub = sandbox.stub(Utils, 'pathUnixJoin').returns('');
         infoStub = sandbox.stub(console, 'info');
@@ -270,13 +272,13 @@ describe('IconsGenerator: tests', function () {
             expect(writeFileAsyncStub.calledTwice).to.be.true;
             expect(
               writeFileAsyncStub.firstCall.calledWithExactly(
-                vscFilePath,
+                `${vscFilePath}.${process.pid}.tmp`,
                 vscStringified,
               ),
             ).to.be.true;
             expect(
               writeFileAsyncStub.secondCall.calledWithExactly(
-                zedFilePath,
+                `${zedFilePath}.${process.pid}.tmp`,
                 zedStringified,
               ),
             ).to.be.true;
@@ -308,13 +310,13 @@ describe('IconsGenerator: tests', function () {
             expect(writeFileAsyncStub.calledTwice).to.be.true;
             expect(
               writeFileAsyncStub.firstCall.calledWithExactly(
-                vscFilePath,
+                `${vscFilePath}.${process.pid}.tmp`,
                 vscStringified,
               ),
             ).to.be.true;
             expect(
               writeFileAsyncStub.secondCall.calledWithExactly(
-                zedFilePath,
+                `${zedFilePath}.${process.pid}.tmp`,
                 zedStringified,
               ),
             ).to.be.true;

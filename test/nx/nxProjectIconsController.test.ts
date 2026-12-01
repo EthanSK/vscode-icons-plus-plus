@@ -1,23 +1,120 @@
 import { expect } from 'chai';
+import * as sinon from 'sinon';
 import { NxProjectIconsController } from '../../src/nx/nxProjectIconsController';
 import type { Workspace } from '../../src/nx/workspaceTypes';
+import type { Uri } from 'vscode';
 
 // The controller only needs these URI fields; no extension host is required.
-const uri = (
-  path: string,
-): {
-  path: string;
-  scheme: string;
-  authority: string;
-  toString: () => string;
-} => ({
+const uri = (path: string): Uri => ({
   path,
   scheme: 'file',
   authority: '',
+  query: '',
+  fragment: '',
+  fsPath: path,
+  with: () => uri(path),
+  toJSON: () => ({ path, scheme: 'file' }),
   toString: () => `file://${path}`,
 });
 
 describe('Nx source scanning', () => {
+  it('includes Git roots outside workspace folders and watches edits during startup', async () => {
+    const uris = [
+      uri('/external/nx.json'),
+      uri('/external/lib/project.json'),
+      uri('/external/lib/src/cookie-banner.component.ts'),
+    ];
+    const disposable = { dispose: sinon.stub() };
+    const createFileSystemWatcher = sinon.stub().returns({
+      dispose: sinon.stub(),
+      onDidCreate: () => disposable,
+      onDidDelete: () => disposable,
+      onDidChange: () => disposable,
+    });
+    const workspace = {
+      findFiles: () => Promise.resolve([]),
+      getConfiguration: () => ({ get: () => false }),
+      fs: {
+        readFile: () => Promise.resolve(Buffer.from("import '@angular/core'")),
+      },
+      createFileSystemWatcher,
+      onDidChangeWorkspaceFolders: () => disposable,
+      onDidChangeConfiguration: () => disposable,
+    } as unknown as Workspace;
+    const external = {
+      findFiles: (pattern: string) =>
+        Promise.resolve(pattern === '**/nx.json' ? [uris[0]] : uris),
+    } as unknown as Pick<Workspace, 'findFiles'>;
+    const controller = new NxProjectIconsController(
+      workspace,
+      external.findFiles,
+    );
+    let result: Awaited<ReturnType<NxProjectIconsController['scan']>>;
+    await controller.start(analysis => {
+      result = analysis;
+      return Promise.resolve();
+    });
+    expect(createFileSystemWatcher.called).to.equal(true);
+    expect(result.files[0].framework).to.equal('angular');
+    controller.dispose();
+  });
+
+  it('does not restore stale cache evidence when a newer edit arrives during a read', async () => {
+    const clock = sinon.useFakeTimers();
+    const uris = [
+      uri('/repo/nx.json'),
+      uri('/repo/lib/project.json'),
+      uri('/repo/lib/src/source.ts'),
+    ];
+    let framework = 'angular';
+    let hold = false;
+    let release: (bytes: Buffer) => void;
+    const disposable = { dispose: sinon.stub() };
+    const workspace = {
+      findFiles: (pattern: string) =>
+        Promise.resolve(pattern === '**/nx.json' ? [uris[0]] : uris),
+      getConfiguration: () => ({ get: () => false }),
+      fs: {
+        readFile: (target: ReturnType<typeof uri>) =>
+          target.path.endsWith('/source.ts')
+            ? hold
+              ? new Promise<Buffer>(resolve => {
+                  release = resolve;
+                })
+              : Promise.resolve(Buffer.from(`import '@${framework}/core'`))
+            : Promise.resolve(Buffer.from('{}')),
+      },
+      createFileSystemWatcher: () => ({
+        dispose: sinon.stub(),
+        onDidCreate: () => disposable,
+        onDidDelete: () => disposable,
+        onDidChange: () => disposable,
+      }),
+      onDidChangeWorkspaceFolders: () => disposable,
+      onDidChangeConfiguration: () => disposable,
+    } as unknown as Workspace;
+    const controller = new NxProjectIconsController(workspace);
+    try {
+      await controller.scan();
+      let result: Awaited<ReturnType<NxProjectIconsController['scan']>>;
+      controller.watch(analysis => {
+        result = analysis;
+        return Promise.resolve();
+      });
+      hold = true;
+      controller.invalidate(uris[2]);
+      await clock.tickAsync(301);
+      framework = 'nestjs';
+      controller.invalidate(uris[2]);
+      hold = false;
+      release(Buffer.from("import '@angular/core'"));
+      await clock.tickAsync(301);
+      expect(result.files[0].framework).to.equal('nestjs');
+    } finally {
+      controller.dispose();
+      clock.restore();
+    }
+  });
   it('handles more than 20000 files and reuses compact cached evidence', async () => {
     const uris = [
       uri('/repo/nx.json'),
@@ -63,7 +160,7 @@ describe('Nx source scanning', () => {
         Promise.resolve(
           pattern === '**/nx.json'
             ? [uri('/repo/nx.json')]
-            : Array.from({ length: 100001 }, () => uri('/repo/a.ts')),
+            : Array.from({ length: 200001 }, (_, i) => uri(`/repo/a${i}.ts`)),
         ),
       getConfiguration: () => ({ get: () => false }),
       fs: {

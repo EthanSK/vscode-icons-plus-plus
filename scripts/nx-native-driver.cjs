@@ -28,7 +28,11 @@ exports.run = async () => {
   let last = 0;
   fs.writeFileSync(
     path.join(root, 'ready.json'),
-    JSON.stringify({ manifestPath, version: vscode.version }),
+    JSON.stringify({
+      manifestPath,
+      version: vscode.version,
+      hostPid: require('node:process').pid,
+    }),
   );
   for (;;) {
     await pause(100);
@@ -79,6 +83,13 @@ exports.run = async () => {
         );
       } else if (request.action === 'explorer') {
         await vscode.commands.executeCommand('workbench.view.explorer');
+      } else if (request.action === 'refresh-git') {
+        const git = await vscode.extensions
+          .getExtension('vscode.git')
+          .activate();
+        for (const repository of git.getAPI(1).repositories) {
+          await repository.status();
+        }
       } else if (request.action === 'regenerate') {
         await vscode.commands.executeCommand(
           'vscode-icons-plus-plus.regenerateIcons',
@@ -88,7 +99,13 @@ exports.run = async () => {
       }
       fs.writeFileSync(
         path.join(root, 'result.json'),
-        JSON.stringify({ id: last, ok: true }),
+        JSON.stringify({
+          id: last,
+          ok: true,
+          workspaceFolders: vscode.workspace.workspaceFolders.map(
+            folder => folder.uri.fsPath,
+          ),
+        }),
       );
     } catch (error) {
       fs.writeFileSync(

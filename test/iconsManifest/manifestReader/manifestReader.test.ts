@@ -137,7 +137,8 @@ describe('ManifestReader: tests', function () {
         });
 
         it(`returns 'false', when icons are disabled`, async function () {
-          const iconManifest = '{ "iconDefinitions": { "_f_ng_icon": {} } }';
+          const iconManifest =
+            '{ "iconDefinitions": { "_f_ng_icon": {} }, "fileExtensions": { "component.ts": "_f_ng_icon" } }';
           parseJSONStub.returns(JSON.parse(iconManifest));
 
           const sut = await ManifestReader.getToggledValue(
@@ -151,9 +152,20 @@ describe('ManifestReader: tests', function () {
     });
 
     context(`function 'iconsDisabled'`, function () {
+      it('does not mistake scoped Nx artwork for an enabled global preset', async function () {
+        parseJSONStub.returns({
+          iconDefinitions: { _f_ng_component_ts: {} },
+          fileNames: { 'src/example.component.ts': '_f_ng_component_ts' },
+          fileExtensions: {},
+        });
+        expect(await ManifestReader.iconsDisabled(Projects.angular)).to.equal(
+          true,
+        );
+      });
       context('detects that specific icons are', function () {
         it('enabled', async function () {
-          const iconManifest = '{ "iconDefinitions": { "_f_ng_": {} } }';
+          const iconManifest =
+            '{ "iconDefinitions": { "_f_ng_": {} }, "fileExtensions": { "component.ts": "_f_ng_" } }';
           parseJSONStub.returns(JSON.parse(iconManifest));
 
           const sut = await ManifestReader.iconsDisabled(Projects.angular);

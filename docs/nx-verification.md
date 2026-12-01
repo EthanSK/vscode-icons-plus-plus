@@ -1,4 +1,13 @@
-# VS Code Icons++ 1.0.0 verification
+# VS Code Icons++ verification
+
+## 1.1.0 — 1 December 2026
+
+- 734 automated tests passed, including worktree discovery, mixed projects, routing names, preset detection, startup notifications, stale reads, concurrent writers and exited-host cleanup. ESLint and production packaging passed.
+- The production package passed the native regression in VS Code 1.148.0 on a Mac mini. Its linked Git worktree was outside the workspace folders and was discovered through Git metadata. Independent VS Code profiles preserved both windows' associations, and exited-window cleanup passed. Whole-directory moves and restoration also passed after a focused watcher repair.
+- The real installed 1.1.0 extension on the working MacBook generated `cookie-banner/cookie-banner.component.ts: _f_ng_component_ts`. All nonempty icon asset paths and generated association references resolved.
+- [Native check receipt](verification/1.1.0/report.json), [cross-window screenshot](verification/1.1.0/cross-window.png), and [review](reviews/1.1.0.md).
+
+## 1.0.0 — historical verification
 
 Verified on 20 September 2026.
 
@@ -21,4 +30,4 @@ A separate read-only scan of 21 local workspace folders containing 44,027 source
 
 ![The same Angular and Nest libraries in the light theme](images/nx-light.png)
 
-This verifies mixed projects within one workspace; independently opened VS Code windows still share a generated theme. See [detection and API limitations](nx-project-icons.md). Publication requires the separate [Marketplace release gate](releasing.md).
+The 1.0.0 checks covered mixed projects within one workspace. Version 1.1.0 adds coordinated associations across windows sharing that theme. See [detection and API limitations](nx-project-icons.md). Publication requires the separate [Marketplace release gate](releasing.md).

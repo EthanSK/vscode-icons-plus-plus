@@ -24,7 +24,7 @@ The existing `vsicons.*` settings, custom file associations and custom icon fold
 
 Nx projects are detected from `project.json`, Nx package manifests and legacy workspace project entries. Each project's imports and configuration determine its framework, so Angular services and Nest services can appear together. File moves and configuration changes update the icons automatically.
 
-VS Code can match a filename and its immediate parent folder, but cannot distinguish full project paths. If Angular and Nest both contain `src/app.module.ts`, those conflicting files use neutral TypeScript icons. Unknown and mixed projects also stay neutral. Separate VS Code windows still share a generated theme. The browser extension uses the ordinary static icon set.
+VS Code can match a filename and its immediate parent folder, but cannot distinguish full project paths. If Angular and Nest both contain `src/app.module.ts`, those conflicting files use neutral TypeScript icons. Unknown and mixed projects also stay neutral. Git worktrees discovered by Source Control are included even when they are not workspace folders. Separate VS Code windows coordinate their contributions to the shared theme; conflicting names stay neutral. The browser extension uses the ordinary static icon set.
 
 [Detection and limitations](docs/nx-project-icons.md) · [Verification](docs/nx-verification.md)
 
@@ -39,7 +39,7 @@ npm run lint
 npm run package:vsix
 ```
 
-The package command builds production bundles and creates `vscode-icons-plus-plus-1.0.0.vsix`. The build updates generated entrypoint paths in `package.json`; restore those paths before running unit tests again. [Release procedure](docs/releasing.md) explains packaging, native verification and publication.
+The package command builds production bundles and creates `vscode-icons-plus-plus-X.Y.Z.vsix`. The build updates generated entrypoint paths in `package.json`; restore those paths before running unit tests again. [Release procedure](docs/releasing.md) explains packaging, native verification and publication.
 
 ## Origin and license
 

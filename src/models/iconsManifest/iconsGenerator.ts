@@ -3,6 +3,11 @@ import { IIconSchema, IZedIconSchema } from '../iconSchema';
 import { IProjectDetectionResult } from '../projectDetector';
 
 export interface IIconsGenerator {
+  updateIconsManifest(
+    files?: IFileCollection,
+    folders?: IFolderCollection,
+    projectDetectionResults?: IProjectDetectionResult[],
+  ): Promise<void>;
   generateIconsManifest(
     files?: IFileCollection,
     folders?: IFolderCollection,

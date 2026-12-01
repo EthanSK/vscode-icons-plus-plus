@@ -1,6 +1,11 @@
 import packageJson from '../../../package.json';
 import { ErrorHandler } from '../common/errorHandler';
-import { existsAsync, writeFileAsync } from '../common/fsAsync';
+import {
+  existsAsync,
+  readFileAsync,
+  renameAsync,
+  writeFileAsync,
+} from '../common/fsAsync';
 import { ConfigManager } from '../configuration/configManager';
 import { constants } from '../constants';
 import * as models from '../models';
@@ -8,6 +13,7 @@ import { IPackageManifest } from '../models/packageManifest';
 import { Utils } from '../utils';
 import { INxAnalysis } from '../nx/nxProjectIcons';
 import { applyNxIcons } from '../nx/applyNxIcons';
+import { SharedNxAnalysis } from '../nx/sharedNxAnalysis';
 import { CustomsMerger } from './customsMerger';
 import { ManifestBuilder } from './manifestBuilder';
 import { extensions as extFiles } from './supportedExtensions';
@@ -15,6 +21,7 @@ import { extensions as extFolders } from './supportedFolders';
 
 export class IconsGenerator implements models.IIconsGenerator {
   public nxAnalysis?: INxAnalysis;
+  public sharedNxAnalysis?: SharedNxAnalysis;
   private readonly manifest: IPackageManifest;
   private affectedPresets: models.IPresets;
 
@@ -31,6 +38,31 @@ export class IconsGenerator implements models.IIconsGenerator {
         this,
         this.vscodeManager.context.subscriptions,
       );
+    }
+  }
+
+  /** Generates and writes from the latest combined evidence while holding the shared lock. — GPT-6.1 Sol */
+  public async updateIconsManifest(
+    files?: models.IFileCollection,
+    folders?: models.IFolderCollection,
+    projectDetectionResults?: models.IProjectDetectionResult[],
+  ): Promise<void> {
+    const update = async (analysis?: INxAnalysis): Promise<void> => {
+      if (analysis) {
+        this.nxAnalysis = analysis;
+      }
+      await this.persist(
+        await this.generateIconsManifest(
+          files,
+          folders,
+          projectDetectionResults,
+        ),
+      );
+    };
+    if (this.sharedNxAnalysis) {
+      await this.sharedNxAnalysis.update(update);
+    } else {
+      await update();
     }
   }
 
@@ -146,14 +178,21 @@ export class IconsGenerator implements models.IIconsGenerator {
         await Utils.createDirectoryRecursively(outDir);
       }
 
-      await writeFileAsync(
-        Utils.pathUnixJoin(outDir, iconsFilename),
-        JSON.stringify(
-          iconsManifest,
-          null,
-          constants.environment.production ? 0 : 2,
-        ),
+      const filename = Utils.pathUnixJoin(outDir, iconsFilename);
+      const content = JSON.stringify(
+        iconsManifest,
+        null,
+        constants.environment.production ? 0 : 2,
       );
+      if (
+        (await existsAsync(filename)) &&
+        (await readFileAsync(filename, 'utf8')) === content
+      ) {
+        return;
+      }
+      const temporaryFilename = `${filename}.${process.pid}.tmp`;
+      await writeFileAsync(temporaryFilename, content);
+      await renameAsync(temporaryFilename, filename); // A theme reload must see complete JSON; unchanged associations do not need another disk write or reload. — GPT-6.1 Sol
 
       console.info(
         `[${extensionName}] Icons manifest file successfully generated!`,

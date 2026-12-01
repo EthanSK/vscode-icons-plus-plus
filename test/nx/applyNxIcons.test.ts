@@ -39,6 +39,20 @@ async function generate(files: INxFile[], custom: IFileExtension[] = []) {
 }
 
 describe('Nx generated icon theme', () => {
+  it('retains stock filename overrides and classifies an ordinary Angular folder beside Nx', async () => {
+    const schema = await generate([
+      ...snapshot,
+      file('/repo/web/src/app-routing.module.ts'),
+      file('/plain/angular.json', '{"projects":{"plain":{"root":""}}}'),
+      file('/plain/src/plain.component.ts', "import '@angular/core'"),
+    ]);
+    expect(schema.fileNames['src/app-routing.module.ts']).to.equal(
+      '_f_ng_routing_ts',
+    );
+    expect(schema.fileNames['src/plain.component.ts']).to.equal(
+      '_f_ng_component_ts',
+    );
+  });
   beforeEach(() => {
     sinon
       .stub(ConfigManager, 'rootDir')

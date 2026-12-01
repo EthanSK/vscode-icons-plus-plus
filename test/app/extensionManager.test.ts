@@ -185,6 +185,13 @@ describe('ExtensionManager: tests', function () {
         expect(notifyManagerStub.notifyError.called).to.be.false;
       });
 
+      it('finishes activation while an informational notification is still open', async function () {
+        isNewVersionStub.value(false);
+        manageIntroMessageStub.returns(new Promise<void>(() => undefined));
+        await extensionManager.activate();
+        expect(manageCustomizationsStub.calledOnce).to.equal(true);
+      });
+
       it(`updates the status, if it's a new version`, async function () {
         isNewVersionStub.value(true);
 

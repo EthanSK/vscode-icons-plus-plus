@@ -66,12 +66,15 @@ export function applyNxIcons(
         : genericExtension === 'js'
           ? 'javascript'
           : genericExtension;
-    const icon =
+    const icon = // Stock filename rules such as app-routing.module.ts outrank suffix rules. Found by Claude Opus 5.5; fixed by GPT-6.1 Sol.
+      source.fileNames[filename] ||
       source.fileExtensions[association.extension] ||
       schema.fileExtensions[genericExtension] ||
       schema.languageIds[language] ||
       schema.file;
     const lightIcon =
+      source.light?.fileNames?.[filename] ||
+      source.fileNames[filename] ||
       source.light?.fileExtensions?.[association.extension] ||
       source.fileExtensions[association.extension] ||
       schema.light?.fileExtensions?.[genericExtension] ||

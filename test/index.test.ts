@@ -6,6 +6,7 @@ import { IExtensionManager } from '../src/models';
 import { ExtensionManager } from '../src/app/extensionManager';
 import { context as extensionContext } from './fixtures/extensionContext';
 import { Debugger } from '../src/common';
+import { INxAnalysis } from '../src/nx/nxProjectIcons';
 
 describe('Entry points: tests', function () {
   interface IEntrypoint {
@@ -23,13 +24,32 @@ describe('Entry points: tests', function () {
       extensionStub =
         sinon.createStubInstance<IExtensionManager>(ExtensionManager);
       EntryPoint = proxyq('../src/index', {
-        vscode: { workspace: {} },
+        vscode: {
+          workspace: {
+            onDidChangeWorkspaceFolders: sinon
+              .stub()
+              .returns({ dispose: sinon.stub() }),
+          },
+          extensions: { getExtension: sinon.stub() },
+        },
+        './nx/sharedNxAnalysis': {
+          SharedNxAnalysis: sinon.stub().returns({
+            set: sinon.stub(),
+            close: sinon.stub(),
+            update: async (
+              operation: (analysis: INxAnalysis) => Promise<void>,
+            ) => operation({ active: false, files: [], projects: [] }),
+          }),
+        },
         './nx/nxProjectIconsController': {
           NxProjectIconsController: sinon.stub().returns({
             scan: sinon
               .stub()
               .resolves({ active: false, projects: [], files: [] }),
             watch: sinon.stub(),
+            invalidate: sinon.stub(),
+            start: async (changed: (analysis: INxAnalysis) => Promise<void>) =>
+              changed({ active: false, files: [], projects: [] }),
             dispose: sinon.stub(),
           }),
         },
@@ -61,7 +81,11 @@ describe('Entry points: tests', function () {
       });
 
       it('activates the extension', async function () {
-        await EntryPoint.activate(extensionContext);
+        await EntryPoint.activate({
+          ...extensionContext,
+          extensionPath: '/test/icons-extension',
+          globalStorageUri: { fsPath: '/test/icons-global-storage' },
+        });
 
         expect(extensionStub.activate.calledOnceWithExactly()).to.be.true;
       });
@@ -78,7 +102,10 @@ describe('Entry points: tests', function () {
           });
 
           it('prints an activation informative message', async function () {
-            await EntryPoint.activate(extensionContext);
+            await EntryPoint.activate({
+              ...extensionContext,
+              extensionPath: '/test/icons-extension',
+            });
 
             expect(
               infoStub.calledOnceWithExactly(
@@ -94,7 +121,10 @@ describe('Entry points: tests', function () {
           });
 
           it('does NOT print an activation informative message', async function () {
-            await EntryPoint.activate(extensionContext);
+            await EntryPoint.activate({
+              ...extensionContext,
+              extensionPath: '/test/icons-extension',
+            });
 
             expect(infoStub.called).to.be.false;
           });

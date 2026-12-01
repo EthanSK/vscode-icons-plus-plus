@@ -1,0 +1,20 @@
+{
+  "status": "passed",
+  "vscode": "1.148.0",
+  "checks": [
+    "simultaneous Angular/Nest rendered icons",
+    "neutral collisions",
+    "dark/light screenshots",
+    "file create/move/delete",
+    "project framework change",
+    "disable/re-enable",
+    "custom icon precedence and removal",
+    "branch-only staged component outside workspace folders",
+    "rendered external worktree Angular icon",
+    "external source directory rename and restoration",
+    "cross-window associations in independent profiles",
+    "exited window evidence cleanup"
+  ],
+  "verified_at": "2026-12-01",
+  "extension_version": "1.1.0"
+}

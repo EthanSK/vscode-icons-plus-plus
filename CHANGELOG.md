@@ -1,5 +1,13 @@
 # VS Code Icons++
 
+## 1.1.0
+
+- Discover source files in Git repositories and worktrees outside workspace folders.
+- Coordinate framework icon associations across live VS Code windows.
+- Refresh associations after whole source directories are moved or restored.
+- Preserve routing filename icons, mixed Nx/ordinary projects, and explicit global preset detection.
+- Start icon generation without waiting for informational notices, discard stale reads, and skip unchanged theme writes.
+
 ## 1.0.0
 
 - Detect Angular and Nest icons per project in Nx workspaces.

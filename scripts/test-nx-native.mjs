@@ -30,7 +30,12 @@ assert.ok(
   'Set NX_ICONS_VSCODE_EXECUTABLE',
 );
 const root = fs.realpathSync(
-  fs.mkdtempSync(path.join(os.tmpdir(), 'nx-icons-native-')),
+  fs.mkdtempSync(
+    path.join(
+      process.platform === 'darwin' ? '/tmp' : os.tmpdir(),
+      'nx-icons-native-',
+    ),
+  ),
 );
 const workspace = path.join(root, 'workspace');
 const write = (relative, content) => {
@@ -77,6 +82,7 @@ write(
   '.vscode/settings.json',
   JSON.stringify({
     'workbench.iconTheme': 'vscode-icons-plus-plus',
+    'git.detectWorktrees': false,
     'workbench.startupEditor': 'none',
     'vsicons.dontShowNewVersionMessage': true,
     'vsicons.dontShowConfigManuallyChangedMessage': true,
@@ -88,6 +94,20 @@ write(
     'security.workspace.trust.enabled': false,
   }),
 );
+// Commit only disposable fixtures so a real linked worktree can be tested later. — GPT-6.1 Sol
+execFileSync('git', ['init', '-q', workspace]);
+execFileSync('git', ['-C', workspace, 'add', '.']);
+execFileSync('git', [
+  '-C',
+  workspace,
+  '-c',
+  'user.name=Icons Test',
+  '-c',
+  'user.email=icons@example.invalid',
+  'commit',
+  '-qm',
+  'fixture',
+]);
 const server = net.createServer();
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const port = server.address().port;
@@ -151,6 +171,7 @@ async function request(action, args = {}) {
   assert.ok(result.ok, result.error);
 }
 let socket;
+let secondary;
 try {
   const ready = await until(
     () => json('ready.json'),
@@ -344,6 +365,158 @@ try {
     m => m.fileNames['src/client.service.ts'] === '_f_nest_service_ts',
     'customization removed',
   );
+  const worktree = path.join(root, 'branch-only-worktree');
+  execFileSync('git', [
+    '-C',
+    workspace,
+    'worktree',
+    'add',
+    '-qb',
+    'icon-fixture',
+    worktree,
+  ]);
+  const cookie = path.join(
+    worktree,
+    'libs/angular/src/cookie-banner.component.ts',
+  );
+  fs.writeFileSync(
+    cookie,
+    "import {Component} from '@angular/core'; export class CookieBanner {}\n",
+  );
+  execFileSync('git', [
+    '-C',
+    worktree,
+    'add',
+    'libs/angular/src/cookie-banner.component.ts',
+  ]);
+  await request('refresh-git');
+  assert.ok(
+    !json('result.json').workspaceFolders.includes(worktree),
+    'Git discovery does not add workspace folders',
+  );
+  await until(
+    manifest,
+    m => m.fileNames['src/cookie-banner.component.ts'] === '_f_ng_component_ts',
+    'branch-only component from Git worktree',
+  );
+  await request('open', {
+    file: '../branch-only-worktree/libs/angular/src/cookie-banner.component.ts',
+  });
+  await until(
+    () =>
+      evaluate(
+        `[...document.querySelectorAll('.monaco-icon-label.file-icon')].filter(e=>e.textContent.includes('cookie-banner.component.ts')).map(e=>getComputedStyle(e,'::before').backgroundImage)`,
+      ),
+    values => values.some(v => v.includes('ng_component_ts')),
+    'rendered branch-only component icon',
+  );
+
+  // Separate profiles still share this extension's one theme file. — GPT-6.1 Sol
+  const sourceDirectory = path.dirname(cookie);
+  const movedDirectory = path.join(path.dirname(sourceDirectory), 'features');
+  fs.renameSync(sourceDirectory, movedDirectory);
+  await until(
+    manifest,
+    value =>
+      value.fileNames['features/cookie-banner.component.ts'] ===
+        '_f_ng_component_ts' &&
+      !value.fileNames['src/cookie-banner.component.ts'],
+    'external directory rename',
+  );
+  fs.renameSync(movedDirectory, sourceDirectory);
+  await until(
+    manifest,
+    value =>
+      value.fileNames['src/cookie-banner.component.ts'] ===
+        '_f_ng_component_ts' &&
+      !value.fileNames['features/cookie-banner.component.ts'],
+    'external directory rename restored',
+  );
+
+  const secondRoot = path.join(root, 'second');
+  const secondWorkspace = path.join(secondRoot, 'workspace');
+  fs.mkdirSync(path.join(secondWorkspace, 'src'), { recursive: true });
+  fs.mkdirSync(path.join(secondRoot, 'profile', 'User'), { recursive: true });
+  fs.writeFileSync(
+    path.join(secondRoot, 'profile', 'User', 'settings.json'),
+    JSON.stringify({
+      'workbench.iconTheme': 'vscode-icons-plus-plus',
+      'vsicons.dontShowNewVersionMessage': true,
+      'vsicons.dontShowConfigManuallyChangedMessage': true,
+      'workbench.startupEditor': 'none',
+      'security.workspace.trust.enabled': false,
+      'update.mode': 'none',
+      'extensions.autoUpdate': false,
+    }),
+  );
+  fs.writeFileSync(path.join(secondWorkspace, 'nx.json'), '{}');
+  fs.writeFileSync(path.join(secondWorkspace, 'project.json'), '{}');
+  fs.writeFileSync(
+    path.join(secondWorkspace, 'src/secondary.service.ts'),
+    "import '@nestjs/common';\n",
+  );
+  secondary = spawn(
+    executable,
+    [
+      secondWorkspace,
+      `--user-data-dir=${path.join(secondRoot, 'profile')}`,
+      `--extensions-dir=${path.join(secondRoot, 'extensions')}`,
+      `--extensionDevelopmentPath=${extensionRoot}`,
+      `--extensionTestsPath=${path.join(scriptRoot, 'scripts/nx-native-driver.cjs')}`,
+      '--disable-workspace-trust',
+      '--skip-welcome',
+      '--skip-release-notes',
+      '--disable-telemetry',
+    ],
+    {
+      env: { ...process.env, NX_ICONS_TEST_ROOT: secondRoot },
+      stdio: ['ignore', log, log],
+    },
+  );
+  const secondReady = await until(
+    () =>
+      JSON.parse(fs.readFileSync(path.join(secondRoot, 'ready.json'), 'utf8')),
+    value => value.hostPid,
+    'second window activation',
+  );
+  await until(
+    manifest,
+    m =>
+      m.fileNames['src/secondary.service.ts'] === '_f_nest_service_ts' &&
+      m.fileNames['src/cookie-banner.component.ts'] === '_f_ng_component_ts',
+    'both windows keep their independent associations',
+  );
+  fs.writeFileSync(
+    path.join(root, 'cross-window.png'),
+    Buffer.from(
+      (await send('Page.captureScreenshot', { format: 'png' })).data,
+      'base64',
+    ),
+  );
+  secondary.kill('SIGTERM');
+  await until(
+    async () => {
+      try {
+        process.kill(secondReady.hostPid, 0);
+        return false;
+      } catch (error) {
+        if (error.code === 'ESRCH') {
+          return true;
+        }
+        throw error;
+      }
+    },
+    value => value,
+    'second extension host stopped',
+  );
+  await request('regenerate');
+  await until(
+    manifest,
+    m =>
+      !m.fileNames['src/secondary.service.ts'] &&
+      m.fileNames['src/cookie-banner.component.ts'] === '_f_ng_component_ts',
+    'closed window evidence removed without losing the survivor',
+  );
   const report = {
     status: 'passed',
     vscode: ready.version,
@@ -355,6 +528,11 @@ try {
       'project framework change',
       'disable/re-enable',
       'custom icon precedence and removal',
+      'branch-only staged component outside workspace folders',
+      'rendered external worktree Angular icon',
+      'external source directory rename and restoration',
+      'cross-window associations in independent profiles',
+      'exited window evidence cleanup',
     ],
     evidence: root,
   };
@@ -365,6 +543,9 @@ try {
   console.info('NX_ICONS_NATIVE_VERIFIED', JSON.stringify(report));
 } finally {
   socket?.close();
+  if (secondary?.exitCode === null) {
+    secondary.kill('SIGTERM');
+  }
   child.kill('SIGTERM');
   fs.closeSync(log);
 }
