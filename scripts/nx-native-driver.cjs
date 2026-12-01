@@ -1,4 +1,5 @@
 /* global setTimeout */
+// Executes the native regression's private fixture actions inside its VS Code Extension Development Host; test-nx-native.mjs supplies the request directory. — GPT-6.1 Sol
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
@@ -53,6 +54,10 @@ exports.run = async () => {
         await vscode.window.showTextDocument(
           vscode.Uri.file(path.join(root, 'workspace', request.file)),
           { preview: false },
+        );
+      } else if (request.action === 'close') {
+        await vscode.commands.executeCommand(
+          'workbench.action.closeActiveEditor',
         );
       } else if (request.action === 'theme') {
         await vscode.workspace

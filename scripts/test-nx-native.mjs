@@ -1,4 +1,5 @@
 /* global WebSocket, fetch, setTimeout, console */
+// Runs the packaged Icons++ regression in disposable VS Code profiles via npm run test:nx:native on a reserved Mac Mini. — GPT-6.1 Sol
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -365,6 +366,16 @@ try {
     m => m.fileNames['src/client.service.ts'] === '_f_nest_service_ts',
     'customization removed',
   );
+  await request('custom', { files: [{ icon: 'docker', disabled: true }] });
+  await until(
+    manifest,
+    value =>
+      !value.fileNames.dockerfile &&
+      value.fileNames['src/server.service.ts'] === '_f_nest_service_ts',
+    'disabled stock icon without extensions',
+  );
+  await request('custom', { files: [] });
+
   const worktree = path.join(root, 'branch-only-worktree');
   execFileSync('git', [
     '-C',
@@ -413,6 +424,7 @@ try {
 
   // Separate profiles still share this extension's one theme file. — GPT-6.1 Sol
   const sourceDirectory = path.dirname(cookie);
+  await request('close');
   const movedDirectory = path.join(path.dirname(sourceDirectory), 'features');
   fs.renameSync(sourceDirectory, movedDirectory);
   await until(
@@ -433,6 +445,9 @@ try {
     'external directory rename restored',
   );
 
+  await request('open', {
+    file: '../branch-only-worktree/libs/angular/src/cookie-banner.component.ts',
+  });
   const secondRoot = path.join(root, 'second');
   const secondWorkspace = path.join(secondRoot, 'workspace');
   fs.mkdirSync(path.join(secondWorkspace, 'src'), { recursive: true });
@@ -528,6 +543,7 @@ try {
       'project framework change',
       'disable/re-enable',
       'custom icon precedence and removal',
+      'disabled stock icon without an extensions list',
       'branch-only staged component outside workspace folders',
       'rendered external worktree Angular icon',
       'external source directory rename and restoration',

@@ -1,5 +1,9 @@
 # VS Code Icons++
 
+## 1.1.1
+
+- Preserve Nx icon generation when a stock icon is disabled without an extensions list.
+
 ## 1.1.0
 
 - Discover source files in Git repositories and worktrees outside workspace folders.

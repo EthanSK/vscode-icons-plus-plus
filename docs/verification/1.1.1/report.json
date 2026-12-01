@@ -1,0 +1,23 @@
+{
+  "status": "passed",
+  "vscode": "1.148.0",
+  "checks": [
+    "simultaneous Angular/Nest rendered icons",
+    "neutral collisions",
+    "dark/light screenshots",
+    "file create/move/delete",
+    "project framework change",
+    "disable/re-enable",
+    "custom icon precedence and removal",
+    "disabled stock icon without an extensions list",
+    "branch-only staged component outside workspace folders",
+    "rendered external worktree Angular icon",
+    "external source directory rename and restoration",
+    "cross-window associations in independent profiles",
+    "exited window evidence cleanup"
+  ],
+  "verified_at": "2026-12-01",
+  "extension_version": "1.1.1",
+  "package_sha256": "2b38718cf446bc273ae3d265b98662e5950d630c911341efad2d42e95cc0c86f",
+  "package_source": "Local production VSIX"
+}

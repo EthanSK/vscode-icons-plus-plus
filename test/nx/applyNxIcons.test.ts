@@ -111,6 +111,18 @@ describe('Nx generated icon theme', () => {
     expect(schema.fileExtensions['module.ts']).to.equal('_f_json');
     expect(schema.fileNames['src/app.module.ts']).to.equal(undefined);
   });
+  it('accepts a disabled stock icon without an extensions list', async () => {
+    const schema = await generate(snapshot, [
+      { icon: 'docker', disabled: true, format: FileFormat.svg },
+    ]);
+    expect(schema.fileNames.dockerfile).to.equal(undefined);
+    expect(schema.fileNames['src/client.service.ts']).to.equal(
+      '_f_ng_service_ts',
+    );
+    expect(schema.fileNames['src/server.service.ts']).to.equal(
+      '_f_nest_service_ts',
+    );
+  });
   it('preserves parent-scoped extensions and generated custom filename patterns', async () => {
     const schema = await generate(snapshot, [
       { icon: 'json', extensions: ['src/service.ts'], format: FileFormat.svg },

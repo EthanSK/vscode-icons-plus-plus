@@ -15,3 +15,7 @@ Version 1.1.0 extends discovery with the built-in Git API, including `Repository
 Native directory-move testing confirmed that source-only watcher globs can miss a restored directory. Keep source-only change events plus structural creation/deletion events; this observed both rename directions without rescanning ordinary non-source saves. The native regression covers moving an external worktree source directory away and back.
 
 The hosted 1.1.0 bundle differed from the locally tested bundle only in embedded translation-language object key ordering; all code and parsed JSON values matched. Do not infer byte identity from the same source/version, and never claim a pending comparison passed. The downloaded public VSIX was run through the complete native harness independently. Keep this check in the release procedure when hosted CI rebuilds the package.
+
+## Disabled icon customizations — 1 December 2026
+
+`CustomsMerger.mergeSupported` returns early for a disabled stock icon before filling its optional `extensions` list. The Nx customization matcher must treat an omitted list as empty, just as it handles optional filename/suffix glob lists. A full generator probe reproduced `file.extensions is not iterable` for `{ icon: 'docker', disabled: true }`; the 1.1.1 unit and native regressions cover that exact setting. Language-only entries take the normal merge path and were verified separately.

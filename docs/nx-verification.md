@@ -1,5 +1,11 @@
 # VS Code Icons++ verification
 
+## 1.1.1 — 1 December 2026
+
+- 735 automated tests, ESLint and production packaging passed. A full generator probe covered disabled stock icons with and without an extensions list, plus language-only customizations.
+- The production VSIX passed all 13 native checks in VS Code 1.148.0 on a Mac Mini, including a disabled stock icon with no extensions list. The previous worktree, directory-move, dark/light, customization and independent-profile cases also passed.
+- [Native check receipt](verification/1.1.1/report.json), [cross-window screenshot](verification/1.1.1/cross-window.png), and [final review](reviews/1.1.1.md).
+
 ## 1.1.0 — 1 December 2026
 
 - 734 automated tests passed, including worktree discovery, mixed projects, routing names, preset detection, startup notifications, stale reads, concurrent writers and exited-host cleanup. ESLint and production packaging passed.

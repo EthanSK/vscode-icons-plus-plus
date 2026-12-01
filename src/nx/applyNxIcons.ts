@@ -19,7 +19,7 @@ export function applyNxIcons(
       .map(([extension]) => extension),
   );
   const patterns = (file: IFileExtension): string[] => [
-    ...file.extensions,
+    ...(file.extensions || []), // Disabled stock-icon settings can omit extensions: CustomsMerger returns before filling that optional list. Found and fixed by GPT-6.1 Sol.
     ...(file.filenamesGlob || []).flatMap(name =>
       (file.extensionsGlob || []).map(extension => `${name}.${extension}`),
     ),
