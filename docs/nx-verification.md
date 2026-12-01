@@ -5,6 +5,7 @@
 - 734 automated tests passed, including worktree discovery, mixed projects, routing names, preset detection, startup notifications, stale reads, concurrent writers and exited-host cleanup. ESLint and production packaging passed.
 - The production package passed the native regression in VS Code 1.148.0 on a Mac mini. Its linked Git worktree was outside the workspace folders and was discovered through Git metadata. Independent VS Code profiles preserved both windows' associations, and exited-window cleanup passed. Whole-directory moves and restoration also passed after a focused watcher repair.
 - The real installed 1.1.0 extension on the working MacBook generated `cookie-banner/cookie-banner.component.ts: _f_ng_component_ts`. All nonempty icon asset paths and generated association references resolved.
+- The downloaded public 1.1.0 VSIX also passed the complete native regression. Its SHA-256 is `97605d82582694dc513c478fbadda03ef22afeabcaabab633ec7f40c6b5a030f`. [Public-package receipt](verification/1.1.0/public-report.json) and [hosted release run](https://github.com/EthanSK/vscode-icons-plus-plus/actions/runs/46692178375).
 - [Native check receipt](verification/1.1.0/report.json), [cross-window screenshot](verification/1.1.0/cross-window.png), and [review](reviews/1.1.0.md).
 
 ## 1.0.0 — historical verification
