@@ -4,6 +4,8 @@
 
 - 735 automated tests, ESLint and production packaging passed. A full generator probe covered disabled stock icons with and without an extensions list, plus language-only customizations.
 - The production VSIX passed all 13 native checks in VS Code 1.148.0 on a Mac Mini, including a disabled stock icon with no extensions list. The previous worktree, directory-move, dark/light, customization and independent-profile cases also passed.
+- The downloaded public 1.1.1 VSIX passed all 13 native checks independently. SHA-256: `0d8478289c601260a1392f19014974b0c9f8678bf8d339d3f4ad4ddbad56e1ff`. [Public-package receipt](verification/1.1.1/public-report.json), [public-package screenshot](verification/1.1.1/public-cross-window.png), and [successful hosted release](https://github.com/EthanSK/vscode-icons-plus-plus/actions/runs/46699911036).
+- The working MacBook activated 1.1.1 and generated the cookie-banner Angular association. Installed metadata uses the normal unpinned Gallery update channel. All nonempty artwork paths and generated association targets resolved.
 - [Native check receipt](verification/1.1.1/report.json), [cross-window screenshot](verification/1.1.1/cross-window.png), and [final review](reviews/1.1.1.md).
 
 ## 1.1.0 — 1 December 2026
