@@ -1,3 +1,6 @@
+import type { Uri } from 'vscode';
+import type { INxPass } from './nxDiagnostics';
+import { isEqual } from 'lodash';
 import type { IDisposable, Workspace } from './workspaceTypes';
 import {
   analyzeNx,
@@ -12,20 +15,74 @@ export const nxSourceExclude =
   '**/{node_modules,.git,.nx,dist,build,coverage,out}/**';
 const maxFiles = 200000; // Git-discovered worktrees share this bounded budget with workspace folders. — GPT-6.1 Sol
 
-/** One serialized scan per burst; stale scans never overwrite newer results. */
+interface IDiscovery {
+  record?(pass: INxPass): void;
+  roots(): Uri[];
+  find(root: Uri, maximum: number): Thenable<Uri[]>;
+}
+type EventKind = 'create' | 'change' | 'delete';
+interface IChange {
+  uri: Uri;
+  kind: EventKind;
+}
+interface IRoot {
+  files: Map<string, INxFile>;
+  directories?: Set<string>;
+  analysis?: INxAnalysis;
+}
+const below = (path: string, directory: string): boolean =>
+  path === directory ||
+  path.startsWith(directory.endsWith('/') ? directory : directory + '/');
+const source = (uri: Uri): boolean =>
+  /\/(nx|project|package|workspace|angular)\.json$/.test(uri.path) ||
+  /\.(?:[jt]sx?|[cm][jt]s)$/i.test(uri.path);
+function hasDirtyAncestor(name: string, dirty: Set<string>): boolean {
+  while (name) {
+    if (dirty.has(name)) {
+      return true;
+    }
+    const separator = name.lastIndexOf('/');
+    if (separator < 0) {
+      break;
+    }
+    name = name.slice(0, separator);
+  }
+  return false;
+}
+
+function rememberParents(name: string, directories: Set<string>): void {
+  for (let i = name.lastIndexOf('/'); i > 0; i = name.lastIndexOf('/', i - 1)) {
+    const parent = name.slice(0, i);
+    if (directories.has(parent)) {
+      break;
+    }
+    directories.add(parent);
+  }
+}
+const empty = (): INxAnalysis => ({ active: false, projects: [], files: [] });
+
+/** Index each independent checkout once. A save must not start one file search per Git worktree.
+ * Keep all evidence for the shared theme, including plain files with conflicting names. — GPT-6.3 Astra */
 export class NxProjectIconsController implements IDisposable {
   private timer: ReturnType<typeof setTimeout>;
   private subscriptions: IDisposable[] = [];
   private disposed = false;
-  private cache = new Map<string, INxFile>();
+  private indexes = new Map<string, IRoot>();
+  private changes = new Map<string, IChange>();
   private revision = 0;
+  private reads = 0;
+  private searches = 0;
   private pending: Promise<void> = Promise.resolve();
-
+  private oversized = false;
+  private scanning = false;
+  private overflowDirectories = new Set<string>();
+  private result?: INxAnalysis;
+  private published?: INxAnalysis;
   private changed?: (analysis: INxAnalysis) => Promise<void>;
 
   constructor(
     private workspace: Workspace,
-    private findAdditionalFiles?: Workspace['findFiles'],
+    private discovery: IDiscovery,
   ) {}
 
   /** Watches before the first serialized scan so startup changes are observed. — GPT-6.1 Sol */
@@ -33,91 +90,77 @@ export class NxProjectIconsController implements IDisposable {
     changed: (analysis: INxAnalysis) => Promise<void>,
   ): Promise<void> {
     this.watch(changed);
-    this.pending = this.pending.then(async () => changed(await this.scan()));
+    this.pending = this.pending.then(async () => {
+      const analysis = await this.scan();
+      if (!this.disposed) {
+        await changed(analysis);
+        this.published = analysis;
+      }
+    });
     await this.pending;
   }
 
-  /** Invalidates changed evidence and queues the existing serialized refresh. — GPT-6.1 Sol */
-  public invalidate(uri?: Parameters<Workspace['fs']['readFile']>[0]): void {
+  /** Coalesce a temporary create/delete before doing even a stat. An unknown creation could
+   * be a moved directory, so the suffix alone cannot safely rule it out. — GPT-6.3 Astra */
+  public invalidate(uri?: Uri, kind: EventKind = 'change'): void {
+    if (this.disposed) {
+      return;
+    }
     if (uri) {
       if (
-        /\/(node_modules|\.git|\.nx|dist|build|coverage|out)\//.test(uri.path)
+        this.oversized &&
+        (kind !== 'delete' ||
+          (!source(uri) && !this.overflowDirectories.has(uri.toString())))
       ) {
         return;
       }
-      this.cache.delete(uri.toString());
-    } else {
-      this.cache.clear();
+      const key = uri.toString();
+      if (
+        kind === 'delete' &&
+        !source(uri) &&
+        !this.changes.has(key) &&
+        !this.scanning &&
+        this.result &&
+        ![...this.indexes.values()].some(index => index.directories?.has(key))
+      ) {
+        return;
+      }
+      this.changes.set(key, { uri, kind });
     }
-    this.schedule();
+    if (this.changed) {
+      this.schedule();
+    }
   }
 
   public async scan(): Promise<INxAnalysis> {
-    const empty: INxAnalysis = { active: false, projects: [], files: [] };
-    if (
-      this.workspace
-        .getConfiguration('vsicons')
-        .get<boolean>('projectDetection.disableDetect', false)
-    ) {
-      this.cache.clear();
-      return empty;
+    this.scanning = true;
+    const start = Date.now();
+    const events = this.changes.size;
+    this.searches = 0;
+    this.reads = 0;
+    let failed = false;
+    try {
+      return await this.refresh();
+    } catch (error) {
+      failed = true;
+      // Discard any partial pass. A future event must retry discovery, even after a provider failure.
+      this.indexes.clear();
+      this.result = undefined;
+      throw error;
+    } finally {
+      this.scanning = false;
+      this.discovery.record?.({
+        events,
+        searches: this.searches,
+        reads: this.reads,
+        milliseconds: Date.now() - start,
+        failed,
+      });
     }
-    // Also retain ordinary workspace evidence: another live window may enable the shared Nx theme, and matching plain files must stay neutral. Found by GPT-6.1 Sol; fixed by GPT-6.1 Sol.
-    // Do not silently resolve a collision from a truncated workspace sample.
-    const uris = await this.findFiles(nxSourcePattern, maxFiles + 1);
-    if (uris.length > maxFiles) {
-      console.info(
-        '[vscode-icons] Nx detection skipped: workspace exceeds 200000 source/config files.',
-      );
-      this.cache.clear();
-      return empty;
-    }
-    const files: INxFile[] = [];
-    // Bound concurrent reads. URI identities keep multi-root and remote files apart.
-    for (let start = 0; start < uris.length; start += 32) {
-      const batch = await Promise.all(
-        uris.slice(start, start + 32).map(async uri => {
-          const key = uri.toString();
-          if (this.cache.has(key)) {
-            return this.cache.get(key);
-          }
-          const readRevision = this.revision;
-          let content = '';
-          let readSucceeded = false;
-          try {
-            const bytes = await this.workspace.fs.readFile(uri);
-            content = Buffer.from(bytes).toString('utf8');
-            readSucceeded = true;
-          } catch {
-            // Retain unreadable names for conservative collision handling.
-          }
-          const file = summarizeNxFile(
-            `/${uri.scheme}/${encodeURIComponent(uri.authority) || '_'}${uri.path}`,
-            content,
-          );
-          if (readSucceeded && readRevision === this.revision) {
-            this.cache.set(key, file);
-          } // An older in-flight read must not undo a later invalidation; failed reads remain eligible for the next scan. Found by Claude Opus 5.5; fixed by GPT-6.1 Sol.
-          return file;
-        }),
-      );
-      files.push(...batch);
-    }
-    const live = new Set(uris.map(uri => uri.toString()));
-    for (const key of this.cache.keys()) {
-      if (!live.has(key)) {
-        this.cache.delete(key);
-      }
-    }
-    return analyzeNx(files);
   }
 
   public watch(changed: (analysis: INxAnalysis) => Promise<void>): void {
     this.changed = changed;
-    const schedule = (): void => this.invalidate();
-    const fileChanged = (
-      uri: Parameters<Workspace['fs']['readFile']>[0],
-    ): void => this.invalidate(uri);
     const watcher = this.workspace.createFileSystemWatcher(
       nxSourcePattern,
       true,
@@ -129,17 +172,17 @@ export class NxProjectIconsController implements IDisposable {
       false,
       true,
       false,
-    ); // Directory moves do not reliably produce child-file events; observe creation/deletion without reacting to unrelated file saves. Found by Claude Opus 5.5; fixed by GPT-6.1 Sol.
+    );
     this.subscriptions.push(
       watcher,
-      watcher.onDidChange(fileChanged),
+      watcher.onDidChange(uri => this.invalidate(uri)),
       structure,
-      structure.onDidCreate(fileChanged),
-      structure.onDidDelete(fileChanged),
-      this.workspace.onDidChangeWorkspaceFolders(schedule),
+      structure.onDidCreate(uri => this.invalidate(uri, 'create')),
+      structure.onDidDelete(uri => this.invalidate(uri, 'delete')),
+      this.workspace.onDidChangeWorkspaceFolders(() => this.invalidate()),
       this.workspace.onDidChangeConfiguration(e => {
         if (e.affectsConfiguration('vsicons.projectDetection.disableDetect')) {
-          schedule();
+          this.invalidate();
         }
       }),
     );
@@ -148,37 +191,232 @@ export class NxProjectIconsController implements IDisposable {
   public dispose(): void {
     this.disposed = true;
     clearTimeout(this.timer);
+    this.changes.clear();
     this.subscriptions.forEach(subscription => subscription.dispose());
   }
 
-  /** Searches both workspace folders and the Git roots supplied by the desktop entry point. — GPT-6.1 Sol */
-  private async findFiles(
-    pattern: string,
-    maximum: number,
-  ): Promise<Awaited<ReturnType<Workspace['findFiles']>>> {
-    const workspaceFiles = await this.workspace.findFiles(
-      pattern,
-      nxSourceExclude,
-      maximum,
+  /** Nested workspace folders must use their outer Nx project's boundaries. — GPT-6.3 Astra */
+  private roots(): Map<string, Uri> {
+    const roots = new Map(
+      this.discovery.roots().map(root => [root.toString(), root]),
     );
-    const additionalFiles = this.findAdditionalFiles
-      ? await this.findAdditionalFiles(pattern, nxSourceExclude, maximum)
-      : [];
-    return [
-      ...new Map(
-        [...workspaceFiles, ...additionalFiles].map(uri => [
-          uri.toString(),
-          uri,
-        ]),
-      ).values(),
-    ].slice(0, maximum);
+    for (const key of roots.keys()) {
+      if (
+        [...roots.keys()].some(parent => parent !== key && below(key, parent))
+      ) {
+        roots.delete(key);
+      }
+    }
+    return roots;
   }
 
-  /** Keeps the existing burst delay and prevents an older scan from replacing newer results. — GPT-6.1 Sol */
+  private async read(uri: Uri): Promise<INxFile | undefined> {
+    this.reads++;
+    const path = `/${uri.scheme}/${encodeURIComponent(uri.authority) || '_'}${uri.path}`;
+    try {
+      return summarizeNxFile(
+        path,
+        Buffer.from(await this.workspace.fs.readFile(uri)).toString('utf8'),
+      );
+    } catch (error) {
+      if ((error as { code?: string }).code === 'FileNotFound') {
+        return undefined;
+      }
+      // Retain unreadable names for conservative collision handling. Retry on a later edit.
+      return summarizeNxFile(path, '');
+    }
+  }
+
+  private async discover(
+    uris: Uri[],
+    previous: IRoot,
+    dirty: Set<string>,
+  ): Promise<IRoot> {
+    const files = new Map<string, INxFile>();
+    for (let offset = 0; offset < uris.length; offset += 32) {
+      if (this.disposed) {
+        return { files };
+      }
+      const batch = uris.slice(offset, offset + 32);
+      const results = await Promise.all(
+        batch.map(uri => {
+          const key = uri.toString();
+          const cached = previous?.files.get(key);
+          return cached && !hasDirtyAncestor(key, dirty)
+            ? Promise.resolve(cached)
+            : this.read(uri);
+        }),
+      );
+      batch.forEach((uri, i) => {
+        if (results[i]) {
+          files.set(uri.toString(), results[i]);
+        }
+      });
+    }
+    return { files };
+  }
+
+  private async update(index: IRoot, changes: IChange[]): Promise<boolean> {
+    for (const { uri, kind } of changes) {
+      const key = uri.toString();
+      if (kind === 'delete') {
+        if (index.files.delete(key)) {
+          index.analysis = undefined;
+        } else if (index.directories?.has(key)) {
+          for (const child of index.files.keys()) {
+            if (below(child, key)) {
+              index.files.delete(child);
+              index.analysis = undefined;
+            }
+          }
+        }
+        continue;
+      }
+      if (kind === 'create') {
+        try {
+          const stat = await this.workspace.fs.stat(uri);
+          const directory: typeof import('vscode').FileType.Directory = 2;
+          // eslint-disable-next-line no-bitwise -- FileType is a bit mask, including symlinked directories.
+          if ((stat.type & directory) !== 0 || index.directories?.has(key)) {
+            return true;
+          }
+        } catch (error) {
+          if ((error as { code?: string }).code === 'FileNotFound') {
+            if (index.directories?.has(key)) {
+              return true;
+            }
+            if (index.files.delete(key)) {
+              index.analysis = undefined;
+            }
+            continue;
+          }
+          return true;
+        }
+      }
+      if (!source(uri)) {
+        continue;
+      }
+      const file = await this.read(uri);
+      if (!isEqual(index.files.get(key), file)) {
+        if (file) {
+          index.files.set(key, file);
+        } else {
+          index.files.delete(key);
+        }
+        index.analysis = undefined;
+      }
+    }
+    return false;
+  }
+
+  private overflow(searches: Map<string, Uri[]>): INxAnalysis {
+    for (const index of this.indexes.values()) {
+      for (const name of index.files.keys()) {
+        rememberParents(name, this.overflowDirectories);
+      }
+    }
+    for (const uris of searches.values()) {
+      for (const uri of uris) {
+        rememberParents(uri.toString(), this.overflowDirectories);
+      }
+    }
+    this.indexes.clear();
+    this.oversized = true;
+    this.result = undefined;
+    console.info(
+      '[vscode-icons] Nx detection skipped: workspace exceeds 200000 source/config files.',
+    );
+    return empty();
+  }
+
+  private async refresh(): Promise<INxAnalysis> {
+    this.overflowDirectories.clear();
+    const changes = this.changes;
+    this.changes = new Map();
+    this.oversized = false;
+    if (
+      this.workspace
+        .getConfiguration('vsicons')
+        .get<boolean>('projectDetection.disableDetect', false)
+    ) {
+      this.indexes.clear();
+      this.result = undefined;
+      return empty();
+    }
+    const roots = this.roots();
+    for (const key of this.indexes.keys()) {
+      if (!roots.has(key)) {
+        this.indexes.delete(key);
+        this.result = undefined;
+      }
+    }
+    // Count all roots before reading new files. A truncated set could hide a filename collision.
+    let total = 0;
+    const searches = new Map<string, Uri[]>();
+    for (const [key, root] of roots) {
+      if (this.disposed) {
+        return empty();
+      }
+      const index = this.indexes.get(key);
+      const edits = [...changes.values()].filter(
+        event =>
+          below(event.uri.toString(), key) &&
+          !/\/(node_modules|\.git|\.nx|dist|build|coverage|out)(\/|$)/.test(
+            event.uri.path.slice(root.path.length),
+          ),
+      );
+      if (!index || (edits.length && (await this.update(index, edits)))) {
+        this.searches++;
+        const uris = await this.discovery.find(root, maxFiles - total + 1);
+        searches.set(key, uris);
+        total += uris.length;
+      } else {
+        total += index.files.size;
+      }
+      if (total > maxFiles) {
+        return this.overflow(searches);
+      }
+    }
+    const dirty = new Set(changes.keys());
+    for (const [key, uris] of searches) {
+      this.indexes.set(
+        key,
+        await this.discover(uris, this.indexes.get(key), dirty),
+      );
+    }
+    if (
+      this.result &&
+      [...this.indexes.values()].every(index => index.analysis)
+    ) {
+      return this.result;
+    }
+    const analyses = [...this.indexes.values()].map(index => {
+      if (!index.analysis) {
+        index.analysis = analyzeNx([...index.files.values()]);
+        index.directories = new Set();
+        for (const name of index.files.keys()) {
+          rememberParents(name, index.directories);
+        }
+      }
+      return index.analysis;
+    });
+    this.result = {
+      active: analyses.some(a => a.active),
+      projects: analyses.flatMap(a => a.projects),
+      files: analyses.flatMap(a => a.files),
+    };
+    return this.result;
+  }
+
+  /** One bounded batching window even under constant writes. Updates arriving during a scan
+   * stay queued for the next pass and cannot resurrect stale evidence. — GPT-6.3 Astra */
   private schedule(): void {
     this.revision++;
-    clearTimeout(this.timer);
+    if (this.timer) {
+      return;
+    }
     this.timer = setTimeout(() => {
+      this.timer = undefined;
       const revision = this.revision;
       this.pending = this.pending
         .then(async () => {
@@ -186,8 +424,13 @@ export class NxProjectIconsController implements IDisposable {
             return;
           }
           const analysis = await this.scan();
-          if (!this.disposed && revision === this.revision && this.changed) {
+          if (
+            !this.disposed &&
+            revision === this.revision &&
+            analysis !== this.published
+          ) {
             await this.changed(analysis);
+            this.published = analysis;
           }
         })
         .catch((error: unknown) =>

@@ -1,6 +1,10 @@
 import { expect } from 'chai';
 import * as sinon from 'sinon';
-import { NxProjectIconsController } from '../../src/nx/nxProjectIconsController';
+import {
+  NxProjectIconsController,
+  nxSourcePattern,
+  nxSourceExclude,
+} from '../../src/nx/nxProjectIconsController';
 import type { Workspace } from '../../src/nx/workspaceTypes';
 import type { Uri } from 'vscode';
 
@@ -16,6 +20,13 @@ const uri = (path: string): Uri => ({
   toJSON: () => ({ path, scheme: 'file' }),
   toString: () => `file://${path}`,
 });
+
+const singleRoot = (workspace: Workspace) =>
+  new NxProjectIconsController(workspace, {
+    roots: () => [uri('/repo')],
+    find: (_, limit) =>
+      workspace.findFiles(nxSourcePattern, nxSourceExclude, limit),
+  });
 
 describe('Nx source scanning', () => {
   it('includes Git roots outside workspace folders and watches edits during startup', async () => {
@@ -41,14 +52,10 @@ describe('Nx source scanning', () => {
       onDidChangeWorkspaceFolders: () => disposable,
       onDidChangeConfiguration: () => disposable,
     } as unknown as Workspace;
-    const external = {
-      findFiles: (pattern: string) =>
-        Promise.resolve(pattern === '**/nx.json' ? [uris[0]] : uris),
-    } as unknown as Pick<Workspace, 'findFiles'>;
-    const controller = new NxProjectIconsController(
-      workspace,
-      external.findFiles,
-    );
+    const controller = new NxProjectIconsController(workspace, {
+      roots: () => [uri('/external')],
+      find: () => Promise.resolve(uris),
+    });
     let result: Awaited<ReturnType<NxProjectIconsController['scan']>>;
     await controller.start(analysis => {
       result = analysis;
@@ -93,7 +100,7 @@ describe('Nx source scanning', () => {
       onDidChangeWorkspaceFolders: () => disposable,
       onDidChangeConfiguration: () => disposable,
     } as unknown as Workspace;
-    const controller = new NxProjectIconsController(workspace);
+    const controller = singleRoot(workspace);
     try {
       await controller.scan();
       let result: Awaited<ReturnType<NxProjectIconsController['scan']>>;
@@ -137,7 +144,7 @@ describe('Nx source scanning', () => {
         },
       },
     } as unknown as Workspace;
-    const controller = new NxProjectIconsController(workspace);
+    const controller = singleRoot(workspace);
     const initial = await controller.scan();
     expect(initial.active).to.equal(true);
     expect(initial.files).to.have.length(21000);
@@ -169,8 +176,208 @@ describe('Nx source scanning', () => {
         },
       },
     } as unknown as Workspace;
-    const controller = new NxProjectIconsController(workspace);
+    const controller = singleRoot(workspace);
     expect((await controller.scan()).active).to.equal(false);
     controller.dispose();
+  });
+});
+
+// Reproduce the 51-directory workload with the real controller and real watcher callbacks. — GPT-6.3 Astra
+describe('incremental Nx discovery', () => {
+  const create = (count = 51) => {
+    const roots = Array.from({ length: count }, (_, i) => uri('/work/r' + i));
+    const contents = new Map<string, string>();
+    const directories = new Set<string>();
+    const reads: string[] = [];
+    const searches: string[] = [];
+    const published: unknown[] = [];
+    const disposable = { dispose: sinon.stub() };
+    const listeners: Record<string, (target: Uri) => void> = {};
+    const handlers = {
+      dispose: sinon.stub(),
+      onDidChange: (f: (target: Uri) => void) => {
+        listeners.change = f;
+        return disposable;
+      },
+      onDidCreate: (f: (target: Uri) => void) => {
+        listeners.create = f;
+        return disposable;
+      },
+      onDidDelete: (f: (target: Uri) => void) => {
+        listeners.delete = f;
+        return disposable;
+      },
+    };
+    let disabled = false;
+    const workspace = {
+      getConfiguration: () => ({ get: () => disabled }),
+      createFileSystemWatcher: () => handlers,
+      onDidChangeWorkspaceFolders: () => disposable,
+      onDidChangeConfiguration: () => disposable,
+      fs: {
+        stat: (f: Uri) => {
+          if (directories.has(f.path)) {
+            return Promise.resolve({ type: 2 });
+          }
+          if (contents.has(f.path)) {
+            return Promise.resolve({ type: 1 });
+          }
+          return Promise.reject(
+            Object.assign(new Error('gone'), { code: 'FileNotFound' }),
+          );
+        },
+        readFile: (f: Uri) => {
+          reads.push(f.path);
+          if (!contents.has(f.path)) {
+            return Promise.reject(
+              Object.assign(new Error('gone'), { code: 'FileNotFound' }),
+            );
+          }
+          return Promise.resolve(Buffer.from(contents.get(f.path)));
+        },
+      },
+    } as unknown as Workspace;
+    const discovery = {
+      roots: () => roots,
+      find: (root: Uri, maximum: number) => {
+        searches.push(root.path);
+        return Promise.resolve(
+          [...contents.keys()]
+            .filter(name => name.startsWith(root.path + '/'))
+            .slice(0, maximum)
+            .filter(name =>
+              /\.(?:ts|js)$|\/(?:nx|project|package|workspace|angular)\.json$/.test(
+                name,
+              ),
+            )
+            .map(uri),
+        );
+      },
+    };
+    for (const root of roots) {
+      contents.set(root.path + '/nx.json', '{}');
+      contents.set(root.path + '/lib/project.json', '{}');
+      contents.set(
+        root.path + '/lib/src/test.service.ts',
+        "import '@angular/core';",
+      );
+    }
+    const controller = new NxProjectIconsController(workspace, discovery);
+    return {
+      controller,
+      roots,
+      reads,
+      searches,
+      contents,
+      directories,
+      listeners,
+      published,
+      disable: (value: boolean) => {
+        disabled = value;
+        controller.invalidate();
+      },
+      start: () =>
+        controller.start(result => {
+          published.push(result);
+          return Promise.resolve();
+        }),
+      clean: () => new NxProjectIconsController(workspace, discovery).scan(),
+    };
+  };
+
+  it('ignores progress writes, reads one changed source and handles creates and deletes without searches', async () => {
+    const clock = sinon.useFakeTimers();
+    const t = create();
+    try {
+      await t.start();
+      expect(t.searches).to.have.length(51);
+      t.reads.length = 0;
+      t.searches.length = 0;
+      for (let i = 0; i < 5; i++) {
+        const tmp = uri('/work/r36/work/claude/job/status.tmp');
+        const progress = uri('/work/r36/work/claude/job/status.json');
+        t.contents.set(progress.path, String(i));
+        t.listeners.create(tmp);
+        t.listeners.delete(tmp);
+        t.listeners.create(progress);
+        t.listeners.create(uri('/work/r36/.nx/out/thing.ts'));
+        await clock.tickAsync(1000);
+      }
+      expect(t.searches).to.be.empty;
+      expect(t.reads).to.be.empty;
+      expect(t.published).to.have.length(1);
+      const target = uri('/work/r36/lib/src/test.service.ts');
+      t.contents.set(target.path, "import '@nestjs/core';");
+      t.listeners.change(target);
+      await clock.tickAsync(301);
+      expect(t.reads).to.deep.equal([target.path]);
+      const extra = uri('/work/r36/lib/src/other.component.ts');
+      t.contents.set(extra.path, '');
+      t.listeners.create(extra);
+      await clock.tickAsync(301);
+      expect(t.reads).to.deep.equal([target.path, extra.path]);
+      t.contents.delete(target.path);
+      t.listeners.delete(target);
+      await clock.tickAsync(301);
+      expect(t.searches).to.be.empty;
+      expect(t.published).to.have.length(4);
+      expect(t.published[3]).to.deep.equal(await t.clean());
+    } finally {
+      t.controller.dispose();
+      clock.restore();
+    }
+  });
+
+  it('rescans only the moved directory’s root, keeps other evidence and reconciles changed worktrees', async () => {
+    const t = create();
+    try {
+      await t.controller.scan();
+      t.searches.length = 0;
+      t.reads.length = 0;
+      const before = '/work/r1/lib/src/test.service.ts';
+      const after = '/work/r1/lib/renamed/test.service.ts';
+      t.contents.delete(before);
+      t.contents.set(after, "import '@nestjs/core';");
+      t.directories.add('/work/r1/lib/renamed');
+      t.controller.invalidate(uri('/work/r1/lib/src'), 'delete');
+      t.controller.invalidate(uri('/work/r1/lib/renamed'), 'create');
+      const changed = await t.controller.scan();
+      expect(t.searches).to.deep.equal(['/work/r1']);
+      expect(t.reads).to.deep.equal([after]);
+      expect(changed).to.deep.equal(await t.clean());
+      t.searches.length = 0;
+      t.reads.length = 0;
+      t.roots.splice(3, 1);
+      t.roots.push(uri('/work/new'));
+      t.contents.set('/work/new/nx.json', '{}');
+      t.controller.invalidate();
+      const next = await t.controller.scan();
+      expect(t.searches).to.deep.equal(['/work/new']);
+      expect(t.reads).to.deep.equal(['/work/new/nx.json']);
+      expect(next).to.deep.equal(await t.clean());
+      t.disable(true);
+      expect((await t.controller.scan()).active).to.equal(false);
+      t.disable(false);
+      expect(await t.controller.scan()).to.deep.equal(await t.clean());
+    } finally {
+      t.controller.dispose();
+    }
+  });
+
+  it('replaces a directory, handles disappearing creates and shares nested roots', async () => {
+    const t = create(2);
+    t.roots.push(uri('/work/r1/lib'));
+    await t.controller.scan();
+    expect(t.searches).to.have.length(2);
+    t.searches.length = 0;
+    const target = uri('/work/r1/lib/src/test.service.ts');
+    t.contents.set(target.path, "import '@nestjs/core';");
+    t.directories.add('/work/r1/lib/src');
+    t.controller.invalidate(uri('/work/r1/lib/src'), 'create');
+    expect(await t.controller.scan()).to.deep.equal(await t.clean());
+    t.contents.delete(target.path);
+    t.controller.invalidate(target, 'create');
+    expect(await t.controller.scan()).to.deep.equal(await t.clean());
+    t.controller.dispose();
   });
 });

@@ -1,5 +1,10 @@
 # VS Code Icons++
 
+## 1.1.2
+
+- Update Nx icons from file changes without searching every linked worktree after a save.
+- Limit folder move checks to affected roots and preserve filename conflicts across projects.
+
 ## 1.1.1
 
 - Preserve Nx icon generation when a stock icon is disabled without an extensions list.

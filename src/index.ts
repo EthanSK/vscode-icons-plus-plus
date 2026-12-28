@@ -7,7 +7,9 @@ import { IconsGenerator } from './iconsManifest';
 import {
   NxProjectIconsController,
   nxSourcePattern,
+  nxSourceExclude,
 } from './nx/nxProjectIconsController';
+import { nxDiagnostics } from './nx/nxDiagnostics';
 import { SharedNxAnalysis } from './nx/sharedNxAnalysis';
 import type { API, GitExtension } from './nx/gitApi';
 import { Debugger } from './common/debugger';
@@ -24,13 +26,16 @@ export async function activate(
   const crs = new CompositionRootService(context);
   const extension = crs.get<ExtensionManager>(SYMBOLS.IExtensionManager);
   const generator = crs.get<IconsGenerator>(SYMBOLS.IIconsGenerator);
-  const shared = new SharedNxAnalysis(
-    join(
-      tmpdir(),
-      'vscode-icons-plus-plus.noindex',
-      createHash('sha256').update(context.extensionPath).digest('hex'),
-    ),
-  ); // The theme belongs to this installation, not one VS Code profile; private temporary evidence must use that same boundary. — GPT-6.1 Sol
+  const directory = join(
+    tmpdir(),
+    'vscode-icons-plus-plus.noindex',
+    createHash('sha256').update(context.extensionPath).digest('hex'),
+  );
+  const diagnostics = nxDiagnostics(directory, constants.extension.version);
+  if (diagnostics) {
+    context.subscriptions.push(diagnostics);
+  }
+  const shared = new SharedNxAnalysis(directory); // The theme belongs to this installation, not one VS Code profile; private temporary evidence must use that same boundary. — GPT-6.1 Sol
   generator.sharedNxAnalysis = shared;
   let git: API | undefined;
   const gitExtension =
@@ -58,28 +63,19 @@ export async function activate(
         .map(root => [root.toString(), root]),
     ).values(),
   ]; // Source Control can show Git worktrees which are not workspace folders. Each linked worktree can be listed by several repositories, so search each root only once. Found by GPT-6.1 Sol and Claude Opus 5.5; fixed by GPT-6.1 Sol.
-  const nx = new NxProjectIconsController(
-    vscode.workspace,
-    async (include, exclude, maximum = 200001, token) => {
-      const result = new Map<string, vscode.Uri>();
-      for (const root of additionalRoots()) {
-        const files = await vscode.workspace.findFiles(
-          new vscode.RelativePattern(
-            root,
-            typeof include === 'string' ? include : include.pattern,
-          ),
-          exclude,
-          maximum,
-          token,
-        );
-        files.forEach(uri => result.set(uri.toString(), uri));
-        if (result.size >= maximum) {
-          break;
-        }
-      }
-      return [...result.values()];
-    },
-  );
+  const nx = new NxProjectIconsController(vscode.workspace, {
+    record: diagnostics?.record,
+    roots: () => [
+      ...(vscode.workspace.workspaceFolders || []).map(folder => folder.uri),
+      ...additionalRoots(),
+    ],
+    find: (root, maximum) =>
+      vscode.workspace.findFiles(
+        new vscode.RelativePattern(root, nxSourcePattern),
+        nxSourceExclude,
+        maximum,
+      ),
+  });
   context.subscriptions.push(nx);
   const watchers = new Map<string, vscode.Disposable>();
   const repositorySubscriptions = new Map<string, vscode.Disposable>();
@@ -144,8 +140,8 @@ export async function activate(
           watcher,
           watcher.onDidChange(uri => nx.invalidate(uri)),
           structure,
-          structure.onDidCreate(uri => nx.invalidate(uri)),
-          structure.onDidDelete(uri => nx.invalidate(uri)),
+          structure.onDidCreate(uri => nx.invalidate(uri, 'create')),
+          structure.onDidDelete(uri => nx.invalidate(uri, 'delete')),
         ),
       );
     }
