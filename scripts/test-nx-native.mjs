@@ -109,6 +109,9 @@ execFileSync('git', [
   '-qm',
   'fixture',
 ]);
+// Mirror an ignored backup whose parent and filename would otherwise hide a real Angular icon.
+fs.appendFileSync(path.join(workspace, '.git/info/exclude'), '\n/work/\n');
+write('work/backup/src/client.service.ts', 'export class Copy {}\n');
 const server = net.createServer();
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const port = server.address().port;
@@ -298,11 +301,17 @@ try {
   await capture('dark');
   await request('theme', { theme: 'Default Light Modern' });
   await capture('light');
+  write('work/backup/src/client.service.ts', 'export class EditedCopy {}\n');
+  write('work/backup/src/new.guard.ts', 'export class BackupGuard {}\n');
   write('libs/angular/src/new.guard.ts', 'export class NewGuard {}\n');
   await until(
     manifest,
     m => m.fileNames['src/new.guard.ts'] === '_f_ng_guard_ts',
     'new file watcher',
+  );
+  assert.equal(
+    manifest().fileNames['src/client.service.ts'],
+    '_f_ng_service_ts',
   );
   fs.renameSync(
     path.join(workspace, 'libs/angular/src/new.guard.ts'),
@@ -389,6 +398,11 @@ try {
   const cookie = path.join(
     worktree,
     'libs/angular/src/cookie-banner.component.ts',
+  );
+  fs.mkdirSync(path.join(worktree, 'work/src'), { recursive: true });
+  fs.writeFileSync(
+    path.join(worktree, 'work/src/cookie-banner.component.ts'),
+    '',
   );
   fs.writeFileSync(
     cookie,
@@ -538,6 +552,7 @@ try {
     checks: [
       'simultaneous Angular/Nest rendered icons',
       'neutral collisions',
+      'ignored copies on startup, after edits and inside a linked worktree',
       'dark/light screenshots',
       'file create/move/delete',
       'project framework change',

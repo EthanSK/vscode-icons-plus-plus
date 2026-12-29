@@ -19,3 +19,9 @@ The hosted 1.1.0 bundle differed from the locally tested bundle only in embedded
 ## Disabled icon customizations — 1 December 2026
 
 `CustomsMerger.mergeSupported` returns early for a disabled stock icon before filling its optional `extensions` list. The Nx customization matcher must treat an omitted list as empty, just as it handles optional filename/suffix glob lists. A full generator probe reproduced `file.extensions is not iterable` for `{ icon: 'docker', disabled: true }`; the 1.1.1 unit and native regressions cover that exact setting. Language-only entries take the normal merge path and were verified separately.
+
+## Ignored copies and neutral icons — 29 December 2026
+
+If the generated theme explicitly maps an Angular component to TypeScript, check every copy with the same [parent and filename](src/nx/nxProjectIcons.ts#L201) before blaming a missed update. A [compact window snapshot](src/nx/sharedNxAnalysis.ts) retains one representative path for the group. That path alone cannot identify which copy caused the conflict.
+
+A replay with both 1.1.1 and 1.1.2 reproduced a neutral icon when discovery included a Git-ignored backup outside any project. Removing that copy from the input restored Angular. In 1.1.2 a simulated change to the excluded copy brought it back through the [incremental update](src/nx/nxProjectIconsController.ts#L268) even when the initial search omitted it. Test inclusion on discovery and later events, including repository-local excludes, a new non-ignored file, and a genuine conflict with another project. A search-only filter missed the event case.

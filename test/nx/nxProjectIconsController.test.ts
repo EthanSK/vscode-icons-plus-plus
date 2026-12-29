@@ -1,5 +1,10 @@
 import { expect } from 'chai';
 import * as sinon from 'sinon';
+import { execFileSync } from 'child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'fs';
+import { join } from 'path';
+import { tmpdir } from 'os';
+import { gitIgnored } from '../../src/nx/gitIgnored';
 import {
   NxProjectIconsController,
   nxSourcePattern,
@@ -29,6 +34,35 @@ const singleRoot = (workspace: Workspace) =>
   });
 
 describe('Nx source scanning', () => {
+  it('uses Git excludes without hiding tracked files or new untracked sources', async () => {
+    const repo = mkdtempSync(join(tmpdir(), 'nx-git-'));
+    try {
+      execFileSync('git', ['init', '-q', repo]);
+      writeFileSync(join(repo, 'tracked.ts'), '');
+      execFileSync('git', ['-C', repo, 'add', '-f', 'tracked.ts']);
+      writeFileSync(
+        join(repo, '.gitignore'),
+        'tracked.ts\n*.copy.ts\n!keep.copy.ts\n',
+      );
+      writeFileSync(join(repo, '.git/info/exclude'), '/local backups/\n');
+      const files = [
+        'tracked.ts',
+        'local backups/a b.ts',
+        'test.copy.ts',
+        'keep.copy.ts',
+        'new.ts',
+      ].map(name => uri(join(repo, name)));
+      const excluded = await gitIgnored('git', uri(repo), files);
+      expect([...excluded]).to.deep.equal([files[1], files[2]]);
+      expect((await gitIgnored(undefined, uri(repo), files)).size).to.equal(0);
+      expect(
+        (await gitIgnored(join(repo, 'absent-git'), uri(repo), files)).size,
+      ).to.equal(0);
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
+  });
+
   it('includes Git roots outside workspace folders and watches edits during startup', async () => {
     const uris = [
       uri('/external/nx.json'),
@@ -184,7 +218,10 @@ describe('Nx source scanning', () => {
 
 // Reproduce the 51-directory workload with the real controller and real watcher callbacks. — GPT-6.3 Astra
 describe('incremental Nx discovery', () => {
-  const create = (count = 51) => {
+  const create = (
+    count = 51,
+    ignored?: (root: Uri, files: Uri[]) => Promise<Set<Uri>>,
+  ) => {
     const roots = Array.from({ length: count }, (_, i) => uri('/work/r' + i));
     const contents = new Map<string, string>();
     const directories = new Set<string>();
@@ -239,6 +276,7 @@ describe('incremental Nx discovery', () => {
     } as unknown as Workspace;
     const discovery = {
       roots: () => roots,
+      ignored,
       find: (root: Uri, maximum: number) => {
         searches.push(root.path);
         return Promise.resolve(
@@ -284,6 +322,55 @@ describe('incremental Nx discovery', () => {
       clean: () => new NxProjectIconsController(workspace, discovery).scan(),
     };
   };
+
+  it('keeps ignored copies out on discovery, edits and moves until the rule changes', async () => {
+    const clock = sinon.useFakeTimers();
+    const backup = uri('/work/r1/work/src/test.service.ts');
+    const other = uri('/work/r1/work/src/new.component.ts');
+    let exclude = true;
+    const ignored = sinon.spy((_root: Uri, files: Uri[]) =>
+      Promise.resolve(
+        new Set(
+          files.filter(f => exclude && f.path.startsWith('/work/r1/work/')),
+        ),
+      ),
+    );
+    const t = create(2, ignored);
+    try {
+      t.contents.set(backup.path, '');
+      await t.start();
+      expect(t.reads).not.to.include(backup.path);
+      t.reads.length = 0;
+      t.searches.length = 0;
+      ignored.resetHistory();
+      t.listeners.change(backup);
+      t.contents.set(other.path, '');
+      t.listeners.create(other);
+      await clock.tickAsync(301);
+      expect(t.reads).to.be.empty;
+      expect(t.searches).to.be.empty;
+      expect(ignored.calledOnce).to.equal(true);
+      const directory = uri('/work/r1/work/src');
+      t.directories.add(directory.path);
+      t.listeners.create(directory);
+      await clock.tickAsync(301);
+      expect(t.reads).to.be.empty;
+      exclude = false;
+      const rules = uri('/work/r1/.gitignore');
+      t.listeners.change(rules);
+      await clock.tickAsync(301);
+      expect(t.reads).to.include(backup.path);
+      exclude = true;
+      t.listeners.change(rules);
+      await clock.tickAsync(301);
+      expect(t.published[t.published.length - 1]).to.deep.equal(
+        await t.clean(),
+      );
+    } finally {
+      t.controller.dispose();
+      clock.restore();
+    }
+  });
 
   it('ignores progress writes, reads one changed source and handles creates and deletes without searches', async () => {
     const clock = sinon.useFakeTimers();

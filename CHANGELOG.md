@@ -1,5 +1,9 @@
 # VS Code Icons++
 
+## 1.1.3
+
+- Keep Git-ignored backups from replacing Angular and Nest icons with plain TypeScript icons. New files still get icons before staging.
+
 ## 1.1.2
 
 - Update Nx icons from file changes without searching every linked worktree after a save.

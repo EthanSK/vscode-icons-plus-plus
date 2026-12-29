@@ -9,8 +9,10 @@ import {
   summarizeNxFile,
 } from './nxProjectIcons';
 
-export const nxSourcePattern =
-  '**/{nx.json,project.json,package.json,workspace.json,angular.json,*.[tT][sS],*.[tT][sS][xX],*.[jJ][sS],*.[jJ][sS][xX],*.[mMcC][tT][sS],*.[mMcC][jJ][sS]}';
+const sourcePatterns =
+  'nx.json,project.json,package.json,workspace.json,angular.json,*.[tT][sS],*.[tT][sS][xX],*.[jJ][sS],*.[jJ][sS][xX],*.[mMcC][tT][sS],*.[mMcC][jJ][sS]';
+export const nxSourcePattern = `**/{${sourcePatterns}}`;
+export const nxWatchPattern = `**/{${sourcePatterns},.gitignore,.git/info/exclude}`;
 export const nxSourceExclude =
   '**/{node_modules,.git,.nx,dist,build,coverage,out}/**';
 const maxFiles = 200000; // Git-discovered worktrees share this bounded budget with workspace folders. — GPT-6.1 Sol
@@ -19,6 +21,7 @@ interface IDiscovery {
   record?(pass: INxPass): void;
   roots(): Uri[];
   find(root: Uri, maximum: number): Thenable<Uri[]>;
+  ignored?(root: Uri, files: Uri[]): Promise<Set<Uri>>;
 }
 type EventKind = 'create' | 'change' | 'delete';
 interface IChange {
@@ -109,6 +112,8 @@ export class NxProjectIconsController implements IDisposable {
     if (uri) {
       if (
         this.oversized &&
+        !uri.path.endsWith('/.gitignore') &&
+        !uri.path.endsWith('/.git/info/exclude') &&
         (kind !== 'delete' ||
           (!source(uri) && !this.overflowDirectories.has(uri.toString())))
       ) {
@@ -118,6 +123,8 @@ export class NxProjectIconsController implements IDisposable {
       if (
         kind === 'delete' &&
         !source(uri) &&
+        !uri.path.endsWith('/.gitignore') &&
+        !uri.path.endsWith('/.git/info/exclude') &&
         !this.changes.has(key) &&
         !this.scanning &&
         this.result &&
@@ -162,7 +169,7 @@ export class NxProjectIconsController implements IDisposable {
   public watch(changed: (analysis: INxAnalysis) => Promise<void>): void {
     this.changed = changed;
     const watcher = this.workspace.createFileSystemWatcher(
-      nxSourcePattern,
+      nxWatchPattern,
       true,
       false,
       true,
@@ -256,7 +263,26 @@ export class NxProjectIconsController implements IDisposable {
     return { files };
   }
 
-  private async update(index: IRoot, changes: IChange[]): Promise<boolean> {
+  /** Ignored backups must never vote against a real component, including on a later save.
+   * Keep existing saves local and check new candidates together. Found and fixed by GPT-6.3 Astra. — GPT-6.3 Astra */
+  private async update(
+    root: Uri,
+    index: IRoot,
+    changes: IChange[],
+  ): Promise<boolean> {
+    if (changes.some(change => change.uri.path.endsWith('/.gitignore'))) {
+      return true;
+    }
+    const candidates = changes
+      .filter(
+        ({ uri, kind }) =>
+          kind !== 'delete' && source(uri) && !index.files.has(uri.toString()),
+      )
+      .map(change => change.uri);
+    const ignored =
+      candidates.length && this.discovery.ignored
+        ? await this.discovery.ignored(root, candidates)
+        : undefined;
     for (const { uri, kind } of changes) {
       const key = uri.toString();
       if (kind === 'delete') {
@@ -293,7 +319,7 @@ export class NxProjectIconsController implements IDisposable {
           return true;
         }
       }
-      if (!source(uri)) {
+      if (!source(uri) || ignored?.has(uri)) {
         continue;
       }
       const file = await this.read(uri);
@@ -353,6 +379,10 @@ export class NxProjectIconsController implements IDisposable {
     // Count all roots before reading new files. A truncated set could hide a filename collision.
     let total = 0;
     const searches = new Map<string, Uri[]>();
+    // Linked worktrees share the main repository's info/exclude. — GPT-6.3 Astra
+    const excludesChanged = [...changes.values()].some(event =>
+      event.uri.path.endsWith('/.git/info/exclude'),
+    );
     for (const [key, root] of roots) {
       if (this.disposed) {
         return empty();
@@ -365,11 +395,24 @@ export class NxProjectIconsController implements IDisposable {
             event.uri.path.slice(root.path.length),
           ),
       );
-      if (!index || (edits.length && (await this.update(index, edits)))) {
+      if (
+        !index ||
+        excludesChanged ||
+        (edits.length && (await this.update(root, index, edits)))
+      ) {
         this.searches++;
         const uris = await this.discovery.find(root, maxFiles - total + 1);
-        searches.set(key, uris);
-        total += uris.length;
+        // An ignored match in a truncated sample cannot prove we saw every real source.
+        if (total + uris.length > maxFiles) {
+          searches.set(key, uris);
+          return this.overflow(searches);
+        }
+        const ignored = await this.discovery.ignored?.(root, uris);
+        const included = ignored?.size
+          ? uris.filter(uri => !ignored.has(uri))
+          : uris;
+        searches.set(key, included);
+        total += included.length;
       } else {
         total += index.files.size;
       }

@@ -15,6 +15,7 @@ For example, `libs/web/src/app.module.ts` and `libs/api/src/app.module.ts` both 
 Scope and remaining boundaries:
 
 - Detection uses saved files in the current VS Code workspace, including multi-root workspaces and repositories/worktrees discovered by the built-in Git extension. External Git roots are watched without adding them as workspace folders. It does not parse unsaved editors or import aliases/re-export dependency graphs.
+- In trusted local workspaces with Git available, discovery checks Git ignore rules before reading source files. This includes repository-local excludes and nested `.gitignore` files. Tracked files and new, non-ignored files still count. If Git is unavailable, detection uses the files returned by VS Code.
 - Projects discovered only through executable Nx plugins, without supported project metadata, are not inferred by running Nx.
 - `node_modules`, `.git`, `.nx`, `dist`, `build`, `coverage` and `out` are excluded. Workspaces exceeding 200,000 source/config files use upstream detection instead, with a console message. Excluded and unopened files cannot participate in collision detection.
 - The browser version retains upstream's static icon theme. Nx detection runs in the desktop extension host and reads source files through the VS Code filesystem API.
