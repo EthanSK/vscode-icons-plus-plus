@@ -8,7 +8,9 @@ import {
   NxProjectIconsController,
   nxSourcePattern,
   nxSourceExclude,
+  nxWatchPattern,
 } from './nx/nxProjectIconsController';
+import { gitIgnored } from './nx/gitIgnored';
 import { nxDiagnostics } from './nx/nxDiagnostics';
 import { SharedNxAnalysis } from './nx/sharedNxAnalysis';
 import type { API, GitExtension } from './nx/gitApi';
@@ -65,6 +67,12 @@ export async function activate(
   ]; // Source Control can show Git worktrees which are not workspace folders. Each linked worktree can be listed by several repositories, so search each root only once. Found by GPT-6.1 Sol and Claude Opus 5.5; fixed by GPT-6.1 Sol.
   const nx = new NxProjectIconsController(vscode.workspace, {
     record: diagnostics?.record,
+    ignored: (root, files) =>
+      gitIgnored(
+        vscode.workspace.isTrusted ? git?.git.path : undefined,
+        root,
+        files,
+      ),
     roots: () => [
       ...(vscode.workspace.workspaceFolders || []).map(folder => folder.uri),
       ...additionalRoots(),
@@ -123,7 +131,7 @@ export async function activate(
         continue;
       }
       const watcher = vscode.workspace.createFileSystemWatcher(
-        new vscode.RelativePattern(root, nxSourcePattern),
+        new vscode.RelativePattern(root, nxWatchPattern),
         true,
         false,
         true,
